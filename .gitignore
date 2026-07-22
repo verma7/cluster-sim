@@ -1,0 +1,10 @@
+# build outputs
+build/
+bin/
+
+# trace data (~1.5 GB; fetch with scripts/download_trace.sh)
+data/
+
+# generated page (rebuild with site/build_page.py)
+site/compare.html
+site/data.json

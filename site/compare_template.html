@@ -1,0 +1,940 @@
+<title>Packing policies &#215; Google cluster trace</title>
+<style>
+  :root {
+    color-scheme: light;
+    --page: #f9f9f7; --surface: #fcfcfb;
+    --ink: #0b0b0b; --ink2: #52514e; --muted: #898781;
+    --grid: #e1e0d9; --axis: #c3c2b7; --border: rgba(11,11,11,.10);
+    --c-first_fit: #2a78d6; --c-random: #7fb1ec;
+    --c-best_fit: #eb6834; --c-norm2: #f49f78; --c-cheby: #f7bd9c;
+    --c-dot: #1baf7a; --c-cosine: #74cba6; --c-tetris: #a3dcc4; --c-align_fill: #c9ecdd;
+    --c-worst_fit: #eda100; --c-epvm: #f3c45f; --c-convex_spread: #f7d894;
+    --c-balance: #e87ba4; --c-min_strand: #f0a2bf; --c-imbalance_wt: #f5c3d6; --c-slot_loss: #f9dce7;
+    --c-alpha_evolve: #008300; --c-ae_tight: #33a033; --c-ae_shape: #66bd66; --c-ae_pow: #99d699;
+    --c-evo_search: #4a3aa7;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) {
+      color-scheme: dark;
+      --page: #0d0d0d; --surface: #1a1a19;
+      --ink: #ffffff; --ink2: #c3c2b7; --muted: #898781;
+      --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,.10);
+      --c-first_fit: #3987e5; --c-random: #6da7ec;
+      --c-best_fit: #d95926; --c-norm2: #ef9b74; --c-cheby: #f4b795;
+      --c-dot: #199e70; --c-cosine: #5ec49a; --c-tetris: #8fd6b8; --c-align_fill: #bce8d6;
+      --c-worst_fit: #c98500; --c-epvm: #edb84a; --c-convex_spread: #f2cf85;
+      --c-balance: #d55181; --c-min_strand: #e992b2; --c-imbalance_wt: #f0b3ca; --c-slot_loss: #f6d0de;
+      --c-alpha_evolve: #008300; --c-ae_tight: #2fa32f; --c-ae_shape: #63c063; --c-ae_pow: #97d897;
+      --c-evo_search: #9085e9;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --page: #0d0d0d; --surface: #1a1a19;
+    --ink: #ffffff; --ink2: #c3c2b7; --muted: #898781;
+    --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,.10);
+    --c-first_fit: #3987e5; --c-random: #6da7ec;
+    --c-best_fit: #d95926; --c-norm2: #ef9b74; --c-cheby: #f4b795;
+    --c-dot: #199e70; --c-cosine: #5ec49a; --c-tetris: #8fd6b8; --c-align_fill: #bce8d6;
+    --c-worst_fit: #c98500; --c-epvm: #edb84a; --c-convex_spread: #f2cf85;
+    --c-balance: #d55181; --c-min_strand: #e992b2; --c-imbalance_wt: #f0b3ca; --c-slot_loss: #f6d0de;
+    --c-alpha_evolve: #008300; --c-ae_tight: #2fa32f; --c-ae_shape: #63c063; --c-ae_pow: #97d897;
+    --c-evo_search: #9085e9;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--page); color: var(--ink);
+    font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  .page { max-width: 1120px; margin: 0 auto; padding: 36px 24px 72px; }
+
+  header .eyebrow {
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    font-size: 11px; letter-spacing: .08em; text-transform: uppercase;
+    color: var(--ink2);
+  }
+  header h1 {
+    margin: 6px 0 8px; font-size: 27px; font-weight: 650;
+    letter-spacing: -.01em; text-wrap: balance;
+  }
+  header .lede { max-width: 70ch; color: var(--ink2); margin: 0; }
+
+  .tiles {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 12px; margin: 22px 0 26px;
+  }
+  .tile {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 10px; padding: 12px 14px;
+  }
+  .tile .lab { font-size: 11.5px; color: var(--ink2); }
+  .tile .val { font-size: 23px; font-weight: 600; margin-top: 2px; }
+  .tile .sub { font-size: 11.5px; color: var(--muted); margin-top: 1px; }
+
+  .chipbar {
+    display: flex; flex-wrap: wrap; gap: 14px 22px; align-items: flex-end;
+    padding: 14px 16px; background: var(--surface);
+    border: 1px solid var(--border); border-radius: 10px; margin-bottom: 26px;
+  }
+  .fam { display: flex; flex-direction: column; gap: 6px; }
+  .fam .famlab {
+    font-size: 10.5px; letter-spacing: .07em; text-transform: uppercase;
+    color: var(--muted);
+  }
+  .fam .row { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 7px;
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    font-size: 12px; color: var(--ink);
+    background: none; border: 1px solid var(--border); border-radius: 999px;
+    padding: 4px 11px 4px 9px; cursor: pointer;
+  }
+  .chip svg { display: block; }
+  .chip[aria-pressed="false"] { opacity: .35; }
+  .chip:focus-visible { outline: 2px solid var(--c-first_fit); outline-offset: 1px; }
+
+  section { margin-top: 40px; }
+  section > .sechead { margin-bottom: 14px; }
+  section h2 {
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    font-size: 12px; letter-spacing: .09em; text-transform: uppercase;
+    color: var(--ink); margin: 0 0 4px;
+  }
+  section .secsub { color: var(--ink2); font-size: 13px; margin: 0; max-width: 80ch; }
+
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 14px; }
+  .card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 10px; padding: 16px 16px 12px; position: relative;
+  }
+  .card.wide { grid-column: 1 / -1; }
+  .card h3 { margin: 0; font-size: 13.5px; font-weight: 600; }
+  .card .sub { font-size: 12px; color: var(--ink2); margin: 2px 0 10px; }
+  .card .note { font-size: 12.5px; color: var(--ink2); line-height: 1.55; margin: 8px 0 2px; }
+  .card .note strong { color: var(--ink); font-weight: 600; }
+
+  /* --- math typesetting (hand-set HTML; no external renderer) --- */
+  .mth {
+    font-family: "STIX Two Text", "Cambria Math", Charter, Georgia, serif;
+    font-style: italic; font-size: 14.5px;
+  }
+  .mth sup, .mth sub { font-size: .68em; }
+  .fr {
+    display: inline-flex; flex-direction: column; align-items: center;
+    vertical-align: middle; margin: 0 2px; line-height: 1.15; font-size: .88em;
+  }
+  .fr > span:first-child { border-bottom: 1px solid currentColor; padding: 0 3px; }
+  .fr > span:last-child { padding: 0 3px; }
+
+  .defs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(480px, 100%), 1fr)); gap: 14px; }
+  .def-row { display: grid; grid-template-columns: 118px 1fr; gap: 4px 14px; padding: 9px 0; border-top: 1px solid var(--grid); }
+  .def-row:first-of-type { border-top: 0; }
+  .def-name { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; display: flex; align-items: baseline; gap: 7px; }
+  .def-math { overflow-x: auto; padding-bottom: 2px; }
+  .def-intuit { grid-column: 2; font-size: 12px; color: var(--ink2); }
+  @media (max-width: 620px) {
+    .def-row { grid-template-columns: 1fr; }
+    .def-intuit { grid-column: 1; }
+  }
+
+  .tabs { display: inline-flex; gap: 2px; border: 1px solid var(--border); border-radius: 8px; padding: 2px; margin-bottom: 8px; }
+  .tabs button {
+    font: 12px system-ui, sans-serif; color: var(--ink2); background: none;
+    border: 0; border-radius: 6px; padding: 3px 10px; cursor: pointer;
+  }
+  .tabs button[aria-selected="true"] { background: var(--page); color: var(--ink); font-weight: 600; }
+  .tabs button:focus-visible { outline: 2px solid var(--c-first_fit); }
+
+  .tip {
+    position: absolute; pointer-events: none; z-index: 3; display: none;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+    box-shadow: 0 4px 16px rgba(0,0,0,.13); padding: 8px 10px; font-size: 12px;
+    min-width: 130px;
+  }
+  .tip .tt { color: var(--muted); font-size: 11px; margin-bottom: 4px; }
+  .tip .tr { display: flex; align-items: center; gap: 7px; padding: 1px 0; }
+  .tip .tr .k { flex: 0 0 16px; }
+  .tip .tr .n { color: var(--ink2); font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11px; flex: 1; }
+  .tip .tr .v { font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  svg text { fill: var(--muted); font: 11px system-ui, sans-serif; }
+  svg .tickv { font-variant-numeric: tabular-nums; }
+  svg .plab { fill: var(--ink2); font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+  svg .vlab { fill: var(--ink2); font-weight: 600; font-variant-numeric: tabular-nums; }
+  svg .reflab { fill: var(--muted); font-size: 10px; }
+
+  .insights { counter-reset: ins; max-width: 82ch; }
+  .insight { display: grid; grid-template-columns: 34px 1fr; gap: 12px; padding: 12px 0; border-top: 1px solid var(--grid); }
+  .insight:first-child { border-top: 0; }
+  .insight::before {
+    counter-increment: ins; content: counter(ins, decimal-leading-zero);
+    font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px;
+    color: var(--muted); padding-top: 2px;
+  }
+  .insight h4 { margin: 0 0 3px; font-size: 13.5px; }
+  .insight p { margin: 0; font-size: 13px; color: var(--ink2); }
+
+  .tablewrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); margin-top: 10px; }
+  h3.tbl { font-size: 13px; margin: 20px 0 0; }
+  table { border-collapse: collapse; width: 100%; min-width: 860px; font-size: 12.5px; }
+  th, td { padding: 7px 12px; text-align: right; font-variant-numeric: tabular-nums; }
+  th { color: var(--ink2); font-weight: 500; font-size: 11.5px; border-bottom: 1px solid var(--axis); white-space: nowrap; }
+  td:first-child, th:first-child { text-align: left; }
+  tbody tr { border-bottom: 1px solid var(--grid); }
+  tbody tr:last-child { border-bottom: 0; }
+  td.pol { font-family: ui-monospace, "SF Mono", Menlo, monospace; white-space: nowrap; }
+  td.pol .sw { display: inline-block; width: 14px; height: 3px; border-radius: 2px; margin-right: 7px; vertical-align: middle; }
+
+  footer { margin-top: 40px; color: var(--muted); font-size: 12px; max-width: 82ch; line-height: 1.6; }
+  footer p { margin: 6px 0; }
+  @media (prefers-reduced-motion: no-preference) {
+    .chip, .tabs button { transition: opacity .15s, background .15s; }
+  }
+</style>
+
+<div class="page">
+  <header>
+    <div class="eyebrow">cluster-sim &middot; google trace 2011-v2 &middot; day-1 replay + production-band studies &middot; seed 1</div>
+    <h1>Twenty-one scoring functions, one very full cluster</h1>
+    <p class="lede">
+      A single greedy rule decides where every task lands in a warehouse-scale cluster: score
+      each feasible machine, pick the argmax. This page compares 21 such scoring functions on
+      the Google 2011 production trace &mdash; the classics, the heuristic AlphaEvolve discovered
+      for Borg (Fig.&thinsp;6 of that paper), nine designed variants, and the champion of our own
+      evolutionary search &mdash; across four experimental regimes: a saturated snapshot, a
+      priority-blind replay, a Borg-style preemptive replay, and the uncongested production
+      band. Click a chip to hide or show a policy in every chart.
+    </p>
+  </header>
+
+  <div class="tiles" id="tiles"></div>
+  <div class="chipbar" id="chipbar" role="group" aria-label="Toggle policies"></div>
+
+  <section id="sec-policies">
+    <div class="sechead">
+      <h2>The policies</h2>
+      <p class="secsub">
+        Every policy sees one pending task and one candidate machine at a time and returns a
+        score; the task goes to the highest-scoring feasible machine (ties to the lowest index;
+        64 randomly sampled machines per decision, Borg-style). Grouped by the idea each family
+        exploits; within a family, variants draw in lighter steps of the family hue with
+        distinct dash patterns.
+      </p>
+    </div>
+    <div class="card wide" style="margin-bottom:14px">
+      <h3>Notation</h3>
+      <p class="note" id="notation"></p>
+    </div>
+    <div class="defs" id="policydefs"></div>
+  </section>
+
+  <section id="sec-metrics">
+    <div class="sechead">
+      <h2>The metrics</h2>
+      <p class="secsub">
+        Following &ldquo;Evaluating job packing in warehouse-scale computing&rdquo; (IEEE Cluster
+        2014): utilization alone barely separates policies, so packing quality is probed with
+        counterfactuals &mdash; how small a cluster would do, how much more workload would fit,
+        and how usable the leftover space is.
+      </p>
+    </div>
+    <div class="cards" id="metricdefs"></div>
+  </section>
+
+  <section>
+    <div class="sechead">
+      <h2>Experiment 1 &middot; snapshot packing &mdash; peak instant, packed from scratch</h2>
+      <p class="secsub">
+        The 155,199 tasks alive at day&thinsp;1&rsquo;s busiest instant (9&thinsp;h in) demand
+        <strong>113% of cluster CPU and 95% of memory</strong>, so nothing can place everything &mdash;
+        this is a stress test of who fits the most and what shape they leave the free space in.
+        Bars are means/medians over 5 shuffled orders.
+      </p>
+    </div>
+    <div class="cards" id="snapcards"></div>
+  </section>
+
+  <section>
+    <div class="sechead">
+      <h2>Experiment 2 &middot; priority-blind replay &mdash; the same stream, scheduled live</h2>
+      <p class="secsub">
+        723,984 tasks arrive over day&thinsp;1 and the backlog drains as tasks finish. Tasks that
+        fit nowhere wait in a single FIFO pending queue &mdash; no priorities, no preemption.
+      </p>
+    </div>
+    <div class="cards">
+      <div class="card wide" id="tscard">
+        <h3>Cluster over time</h3>
+        <p class="sub" id="tssub">Allocated CPU as % of capacity; day-1 arrivals plus the first day of drain-out.</p>
+        <div class="tabs" role="tablist" id="tstabs"></div>
+        <div id="tschart"></div>
+        <div class="tip" id="tstip"></div>
+      </div>
+      <div class="card wide">
+        <h3>Scheduling latency &mdash; arrival to placement</h3>
+        <p class="sub">Strip spans p50 &rarr; p99; dots mark p50, p90, p99. Shorter and further left is better.</p>
+        <div id="latchart"></div>
+        <div class="tip" id="lattip"></div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="sechead">
+      <h2>Experiment 3 &middot; preemptive replay &mdash; production evicts batch</h2>
+      <p class="secsub">
+        Same day-1 stream, Borg-style: pending tasks drain highest priority band first, and a
+        production/monitoring task (priority &ge; 9) that fits nowhere may evict batch tasks
+        (lowest priority, largest first, on the machine needing the least eviction). Victims
+        re-queue and resume their remaining duration; production is never evicted.
+      </p>
+    </div>
+    <div class="cards" id="preemptcards"></div>
+  </section>
+
+  <section>
+    <div class="sechead">
+      <h2>Experiment 4 &middot; the production band alone &mdash; a consolidation problem</h2>
+      <p class="secsub">
+        Only priority &ge; 9 tasks, full 29 days, with the 6 near-machine-sized whale tasks
+        excluded (any dimension &gt; 0.9). The month&rsquo;s production peak lands on day 3 at just
+        <strong>65% CPU / 52% memory</strong> &mdash; production is never latency-constrained here
+        (every policy replays 1, 7, and 29 days with zero queueing), so the contest is purely
+        about packing quality.
+      </p>
+    </div>
+    <div class="cards" id="prodcards"></div>
+  </section>
+
+  <section>
+    <div class="sechead">
+      <h2>What the results say</h2>
+      <p class="secsub">Cross-experiment reading of the tables and charts above.</p>
+    </div>
+    <div class="card wide"><div class="insights" id="insights"></div></div>
+  </section>
+
+  <section>
+    <div class="sechead">
+      <h2>All numbers</h2>
+      <p class="secsub">Everything the charts show (and a few things they don&rsquo;t), one row per policy.</p>
+    </div>
+    <h3 class="tbl">Day-1 mixed workload &mdash; stress snapshot</h3>
+    <div class="tablewrap"><table id="tbl-snap"></table></div>
+    <h3 class="tbl">Day-1 mixed workload &mdash; replay, without and with preemption</h3>
+    <div class="tablewrap"><table id="tbl-replay"></table></div>
+    <h3 class="tbl">Production band, 29 days, whale-free &mdash; snapshot</h3>
+    <div class="tablewrap"><table id="tbl-prod"></table></div>
+  </section>
+
+  <footer>
+    <p><strong>Method.</strong> Simulator: cluster-sim (C++20). Machines and requests in the trace&rsquo;s
+    normalized units; packing uses <em>requested</em> CPU/memory. Placement scores 64 sampled
+    machines per decision with a full-scan fallback in feasibility experiments. Snapshot metrics:
+    5 trials with shuffled task orders; compaction and inflation are binary searches over full
+    repacks (medians). Preemption model: bands drain high-first; priority &ge; 9 evicts &lt; 9,
+    victims resume remaining duration. <span class="mono">evo_search</span> is the generation-20
+    champion of a (&mu;+&lambda;) evolutionary search (population 24, elitism 6, annealed Gaussian
+    mutation) over a parameterized family containing <span class="mono">alpha_evolve</span>,
+    with fitness = demand-weighted placed fraction on the day-1 peak snapshot; it beat
+    <span class="mono">alpha_evolve</span> by +1.6pp on that objective and +1.9pp on a held-out
+    snapshot it never saw. The <span class="mono">ae_*</span> and five other variants are
+    hand-designed, not machine-evolved.</p>
+    <p><strong>Caveats.</strong> Day-1 snapshots count queued tasks as alive, so peak demand above
+    capacity is expected; overloaded snapshots pin compaction at 1.000 and stranding at ~100%
+    (kept in the tables, dropped from charts). Trace events beyond the observation window carry
+    a sentinel timestamp and are ignored; tasks without an observed end run to the trace end.
+    Replay latencies during overload are open-queue delays &mdash; read them comparatively.
+    Priorities are parsed from the trace (0&ndash;11; free 0&ndash;1, production 9&ndash;11,
+    monitoring 11).</p>
+  </footer>
+</div>
+
+<script>
+const DATA = __DATA__;
+
+const FAMILIES = [
+  { label: "baseline",   members: ["first_fit", "random"] },
+  { label: "tight pack", members: ["best_fit", "norm2", "cheby"] },
+  { label: "alignment",  members: ["dot", "cosine", "tetris", "align_fill"] },
+  { label: "spread",     members: ["worst_fit", "epvm", "convex_spread"] },
+  { label: "dim-aware",  members: ["balance", "min_strand", "imbalance_wt", "slot_loss"] },
+  { label: "evolved",    members: ["alpha_evolve", "ae_tight", "ae_shape", "ae_pow"] },
+  { label: "evo search", members: ["evo_search"] },
+];
+const POLICIES = FAMILIES.flatMap(f => f.members);
+const PATTERNS = ["none", "6 4", "2 3", "9 3 2 3"];
+const PATTERN = {};
+FAMILIES.forEach(f => f.members.forEach((p, i) => { PATTERN[p] = PATTERNS[i]; }));
+const visible = new Set(POLICIES);
+const S = DATA.snapshot, E = DATA.event, PRE = DATA.preempt,
+      PC = DATA.prodc, PS = DATA.prods, TS = DATA.series;
+
+const css = () => getComputedStyle(document.documentElement);
+const color = p => css().getPropertyValue("--c-" + p).trim();
+const tok = n => css().getPropertyValue(n).trim();
+
+function el(tag, attrs, parent) {
+  const e = document.createElement(tag);
+  for (const k in attrs || {}) {
+    if (k === "text") e.textContent = attrs[k];
+    else e.setAttribute(k, attrs[k]);
+  }
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function svgel(tag, attrs, parent) {
+  const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const k in attrs || {}) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+const fmtPct = v => v.toFixed(1) + "%";
+const fmtX = v => v.toFixed(2) + "\u00d7";
+const fmtR = v => v.toFixed(3);
+const fmtInt = v => Math.round(v).toLocaleString();
+function fmtDur(s) {
+  if (s < 1) return "0s";
+  if (s < 90) return Math.round(s) + "s";
+  if (s < 5400) return Math.round(s / 60) + "m";
+  if (s < 172800) return (s / 3600).toFixed(1) + "h";
+  return (s / 86400).toFixed(1) + "d";
+}
+const fmtK = v => v >= 1000 ? (v / 1000).toFixed(v >= 10000 ? 0 : 1) + "k" : String(Math.round(v));
+
+// ------------------------------------------------------------ header tiles
+{
+  const tiles = document.getElementById("tiles");
+  const t = (lab, val, sub) => {
+    const d = el("div", { class: "tile" }, tiles);
+    el("div", { class: "lab", text: lab }, d);
+    el("div", { class: "val", text: val }, d);
+    if (sub) el("div", { class: "sub", text: sub }, d);
+  };
+  t("Machines", "12,583", "6,659 CPU \u00b7 5,915 mem (norm.)");
+  t("Tasks replayed", "723,984", "day-1 arrivals, true durations");
+  t("Peak demand", "113%", "of CPU capacity (95% memory)");
+  t("Policies \u00d7 regimes", "21 \u00d7 4", "snapshot, FIFO, preemptive, prod");
+}
+
+// ------------------------------------------------------------ policy chips
+function lineKey(p, w) {
+  const s = svgel("svg", { width: w, height: 8, "aria-hidden": "true" });
+  svgel("line", {
+    x1: 1, y1: 4, x2: w - 1, y2: 4, stroke: color(p), "stroke-width": 2.5,
+    "stroke-linecap": "round", "stroke-dasharray": PATTERN[p],
+  }, s);
+  return s;
+}
+{
+  const bar = document.getElementById("chipbar");
+  for (const fam of FAMILIES) {
+    const f = el("div", { class: "fam" }, bar);
+    el("div", { class: "famlab", text: fam.label }, f);
+    const row = el("div", { class: "row" }, f);
+    for (const p of fam.members) {
+      const b = el("button", { class: "chip", "aria-pressed": "true" }, row);
+      b.appendChild(lineKey(p, 18));
+      b.appendChild(document.createTextNode(p));
+      b.addEventListener("click", () => {
+        if (visible.has(p)) { if (visible.size > 1) visible.delete(p); }
+        else visible.add(p);
+        b.setAttribute("aria-pressed", visible.has(p) ? "true" : "false");
+        renderAll();
+      });
+    }
+  }
+}
+
+// ------------------------------------------------------- policy definitions
+const FR = (n, d) => '<span class="fr"><span>' + n + '</span><span>' + d + '</span></span>';
+const M = h => '<span class="mth">' + h + '</span>';
+
+document.getElementById("notation").innerHTML =
+  "A task requests " + M("d = (d<sub>c</sub>, d<sub>m</sub>)") +
+  " (CPU, memory); a machine has capacity " + M("c") + " and free vector " + M("f") +
+  ". Define the demand&#8211;free ratios " + M("a = " + FR("d<sub>c</sub>", "f<sub>c</sub>")) +
+  " and " + M("b = " + FR("d<sub>m</sub>", "f<sub>m</sub>")) +
+  "; the post-placement residual " + M("r = f &minus; d") +
+  " with normalized components " + M("&rho;<sub>x</sub> = r<sub>x</sub> / c<sub>x</sub>") +
+  "; post-placement utilization " + M("u<sub>x</sub> = 1 &minus; &rho;<sub>x</sub>") +
+  " (pre-placement " + M("u<sub>x</sub><sup>0</sup>") + "); and the standard slot " +
+  M("s = (0.05, 0.05)") + ". Feasibility " + M("f &ge; d") +
+  " is checked first, so all ratios are positive and finite. Each policy&rsquo;s score " +
+  M("S") + " is maximized over feasible machines; " + M("[&middot;]") +
+  " is the indicator function.";
+
+const DEFS = {
+  first_fit: { f: "first feasible machine in a fixed scan order",
+    i: "The classic 1-D baseline: no scoring at all, just take what works first." },
+  random: { f: "uniform over feasible machines",
+    i: "Control condition \u2014 measures what any scoring buys over blind placement." },
+  best_fit: { f: M("S = u<sub>c</sub> + u<sub>m</sub>"),
+    i: "Pack tightest: maximize how full the machine ends up. Great in 1-D; shape-blind in 2-D." },
+  norm2: { f: M("S = &minus;(&rho;<sub>c</sub><sup>2</sup> + &rho;<sub>m</sub><sup>2</sup>)"),
+    i: "L\u00b2 best fit: minimize squared leftover, punishing large residuals superlinearly." },
+  cheby: { f: M("S = &minus;max(&rho;<sub>c</sub>, &rho;<sub>m</sub>)"),
+    i: "L\u221e best fit: minimize the worst dimension\u2019s leftover." },
+  dot: { f: M("S = " + FR("d<sub>c</sub>&thinsp;f<sub>c</sub>", "c<sub>c</sub><sup>2</sup>") + " + " + FR("d<sub>m</sub>&thinsp;f<sub>m</sub>", "c<sub>m</sub><sup>2</sup>")),
+    i: "Dot-product heuristic: place demand where the free vector points the same way." },
+  cosine: { f: M("S = cos(d/c, f/c)"),
+    i: "Scale-free shape match: only the angle between demand and free space matters." },
+  tetris: { f: M("S = d<sub>c</sub>&thinsp;f<sub>c</sub> + d<sub>m</sub>&thinsp;f<sub>m</sub>"),
+    i: "Tetris-style raw alignment \u2014 unnormalized, so big machines look better." },
+  align_fill: { f: M("S = cos(d/c, f/c) + \u00bd(u<sub>c</sub> + u<sub>m</sub>)"),
+    i: "Shape match with a consolidation tiebreak: among aligned machines, prefer fuller ones." },
+  worst_fit: { f: M("S = &minus;(u<sub>c</sub> + u<sub>m</sub>)"),
+    i: "Spread: always leave the most headroom everywhere. Good for bursts, terrible for packing." },
+  epvm: { f: M("S = &minus;&Sigma;<sub>x</sub>&thinsp;(10<sup>u<sub>x</sub></sup> &minus; 10<sup>u<sub>x</sub><sup>0</sup></sup>)"),
+    i: "E-PVM marginal cost (Borg\u2019s hybrid family): exponential penalty makes hot machines very expensive." },
+  convex_spread: { f: M("S = &minus;&Sigma;<sub>x</sub>&thinsp;" + FR("1", "1.05 &minus; u<sub>x</sub>")),
+    i: "Harmonic headroom: cost explodes as a machine approaches saturation. E-PVM\u2019s gentler cousin." },
+  balance: { f: M("S = &minus;|&rho;<sub>c</sub> &minus; &rho;<sub>m</sub>|"),
+    i: "Keep the leftover square: a machine with balanced residuals can still host anything." },
+  min_strand: { f: M("S = &minus;(&rho;<sub>c</sub>&thinsp;[r<sub>m</sub> &lt; s<sub>m</sub>] + &rho;<sub>m</sub>&thinsp;[r<sub>c</sub> &lt; s<sub>c</sub>]) + 0.01(u<sub>c</sub> + u<sub>m</sub>)"),
+    i: "Directly penalize creating stranded leftovers \u2014 free CPU on a machine whose memory is spent, and vice versa." },
+  imbalance_wt: { f: M("S = &minus;|&rho;<sub>c</sub> &minus; &rho;<sub>m</sub>|&thinsp;(&rho;<sub>c</sub> + &rho;<sub>m</sub>)"),
+    i: "Balance weighted by size: a large lopsided residual is the real waste; a tiny one is harmless." },
+  slot_loss: { f: M("S = &minus;(&#8970;slots(f)&#8971; &minus; &#8970;slots(r)&#8971;) + 0.01(u<sub>c</sub> + u<sub>m</sub>)") + ",&ensp;" + M("slots(x) = min(" + FR("x<sub>c</sub>", "s<sub>c</sub>") + ", " + FR("x<sub>m</sub>", "s<sub>m</sub>") + ")"),
+    i: "Minimize the number of standard-slot placements this decision destroys \u2014 hole-filling, optimized directly." },
+  alpha_evolve: { f: M("S = &minus;(a + b + " + FR("b", "a") + " + " + FR("a", "b") + ")"),
+    i: "AlphaEvolve\u2019s Fig. 6 heuristic, deployed fleet-wide on Borg: prefer roomy machines (small a, b) whose free shape matches the demand shape (b/a \u2248 1)." },
+  ae_tight: { f: M("S = (a + b) &minus; (" + FR("b", "a") + " + " + FR("a", "b") + ")"),
+    i: "AlphaEvolve\u2019s shape term with the roominess preference inverted: shape-matched and tight." },
+  ae_shape: { f: M("S = &minus;(" + FR("b", "a") + " + " + FR("a", "b") + ")"),
+    i: "The shape term alone \u2014 minimized exactly when demand and free space are parallel." },
+  ae_pow: { f: M("S = &minus;(a + b + (" + FR("b", "a") + ")<sup>2</sup> + (" + FR("a", "b") + ")<sup>2</sup>)"),
+    i: "AlphaEvolve with a quadratic shape penalty \u2014 the same intuition, enforced harder." },
+  evo_search: { f: M("S = 0.074&thinsp;a<sup>0.64</sup> + 0.195&thinsp;b<sup>0.64</sup> &minus; 0.100&thinsp;" + FR("b", "a") + " &minus; 0.464&thinsp;(u<sub>c</sub> + u<sub>m</sub>) &minus; 0.648&thinsp;|&rho;<sub>c</sub> &minus; &rho;<sub>m</sub>|"),
+    i: "Generation-20 champion of our (\u03bc+\u03bb) search seeded at alpha_evolve. Selection abandoned the symmetric ratio terms for a dominant residual-balance penalty with mild spreading \u2014 and beat its teacher on train and held-out snapshots." },
+};
+{
+  const grid = document.getElementById("policydefs");
+  for (const fam of FAMILIES) {
+    const card = el("div", { class: "card" }, grid);
+    el("h3", { text: fam.label }, card);
+    for (const p of fam.members) {
+      const row = el("div", { class: "def-row" }, card);
+      const name = el("div", { class: "def-name" }, row);
+      name.appendChild(lineKey(p, 16));
+      name.appendChild(document.createTextNode(p));
+      el("div", { class: "def-math" }, row).innerHTML = DEFS[p].f;
+      el("div", { class: "def-intuit", text: DEFS[p].i }, row);
+    }
+  }
+}
+
+// ------------------------------------------------------- metric definitions
+const METRIC_DEFS = [
+  ["Aggregate utilization",
+   M("U<sub>x</sub> = &Sigma; alloc<sub>x</sub> / &Sigma; c<sub>x</sub>"),
+   "The obvious number \u2014 and the least sensitive: at moderate load every policy allocates the same total. It only separates policies when placement failures or shape effects bite."],
+  ["Hole filling",
+   M("H = &Sigma;<sub>i</sub> &#8970;slots(f&thinsp;<sup>(i)</sup>)&#8971; / &Sigma;<sub>i</sub> &#8970;slots(c&thinsp;<sup>(i)</sup>)&#8971;"),
+   "How much of the leftover free space is still usable, measured in standard 0.05/0.05 slots. Two policies can leave identical total free space with wildly different usability. Higher is better."],
+  ["Stranding",
+   M("Str<sub>c</sub> =") + " free CPU on machines fitting no slot " + M("/") + " total free CPU",
+   "Capacity wasted because the other dimension ran out \u2014 the exact failure mode the AlphaEvolve deployment recovers 0.7% of Google\u2019s fleet from. Lower is better."],
+  ["Cluster compaction",
+   M("C = min { m/n : ") + " workload packs on a random m-machine subset " + M("}"),
+   "Binary search over prefixes of a random machine permutation, median of 5 trials; requires 100% placement. The capacity-planning question: how small a cluster would this policy need? Lower is better; 1.000 also flags policies that cannot fully place the base workload."],
+  ["Workload inflation",
+   M("&lambda;<sub>scale</sub> = max{&lambda; : &lambda;d packs}") + " &ensp;\u00b7&ensp; " + M("&lambda;<sub>clone</sub> = max{&lambda; : &#8970;&lambda;N&#8971; tasks pack}"),
+   "Growth headroom, two ways: fatter tasks (scale) or more tasks (clone). Scale mode is capped by the largest task vs the largest machine \u2014 two 0.955-memory whales pinned it at 1.047\u00d7 for every tight policy until they were excluded. Clone mode has no such ceiling. Higher is better."],
+  ["Replay metrics",
+   "first-placement latency p50/p90/p99 \u00b7 per priority band \u00b7 evictions",
+   "The discrete-event replay measures what snapshots cannot: queueing under arrival dynamics, tail latency, and \u2014 with preemption \u2014 how many evictions it takes to shield the production band."],
+];
+{
+  const grid = document.getElementById("metricdefs");
+  for (const [t, f, i] of METRIC_DEFS) {
+    const card = el("div", { class: "card" }, grid);
+    el("h3", { text: t }, card);
+    el("p", { class: "sub" }, card).innerHTML = f;
+    el("p", { class: "note", text: i }, card);
+  }
+}
+
+// ------------------------------------------------------------ bar charts
+function barChart(container, spec) {
+  container.textContent = "";
+  const rows = POLICIES.filter(p => visible.has(p)).map(p => ({ p, v: spec.value(p) }));
+  const W = container.clientWidth || 340;
+  const labW = 100, valW = 56, mt = 4, rowH = 25, barH = 15;
+  const H = mt + rows.length * rowH + 20;
+  const x0 = labW, x1 = W - valW;
+  const max = spec.max != null ? spec.max : Math.max(...rows.map(r => r.v)) * 1.05;
+  const sx = v => x0 + (x1 - x0) * Math.min(1, v / max);
+  const svg = svgel("svg", { width: W, height: H, role: "img", "aria-label": spec.aria });
+
+  svgel("line", { x1: x0, y1: mt, x2: x0, y2: mt + rows.length * rowH,
+    stroke: tok("--axis"), "stroke-width": 1 }, svg);
+  if (spec.ref != null && spec.ref <= max) {
+    const rx = sx(spec.ref);
+    svgel("line", { x1: rx, y1: mt, x2: rx, y2: mt + rows.length * rowH,
+      stroke: tok("--axis"), "stroke-width": 1 }, svg);
+    const t = svgel("text", { x: rx, y: mt + rows.length * rowH + 13,
+      "text-anchor": "middle", class: "reflab" }, svg);
+    t.textContent = spec.refLabel;
+  }
+
+  rows.forEach((r, i) => {
+    const y = mt + i * rowH + (rowH - barH) / 2;
+    const w = Math.max(0, sx(r.v) - x0);
+    const rr = Math.min(4, w);
+    svgel("path", {
+      d: `M ${x0} ${y} h ${Math.max(0, w - rr)} a ${rr} ${rr} 0 0 1 ${rr} ${rr}` +
+         ` v ${barH - 2 * rr} a ${rr} ${rr} 0 0 1 ${-rr} ${rr} h ${-Math.max(0, w - rr)} Z`,
+      fill: color(r.p),
+    }, svg);
+    const pl = svgel("text", { x: labW - 8, y: y + barH / 2 + 4,
+      "text-anchor": "end", class: "plab" }, svg);
+    pl.textContent = r.p;
+    const vl = svgel("text", { x: sx(r.v) + 6, y: y + barH / 2 + 4, class: "vlab" }, svg);
+    vl.textContent = spec.fmt(r.v);
+  });
+  container.appendChild(svg);
+}
+
+function buildBarCards(gridId, specs, noteSpec) {
+  const grid = document.getElementById(gridId);
+  grid.textContent = "";
+  for (const spec of specs) {
+    const c = el("div", { class: "card" }, grid);
+    el("h3", { text: spec.title }, c);
+    el("p", { class: "sub", text: spec.sub }, c);
+    spec._holder = el("div", {}, c);
+  }
+  if (noteSpec) {
+    const note = el("div", { class: "card" }, grid);
+    el("h3", { text: noteSpec.title }, note);
+    el("p", { class: "note" }, note).innerHTML = noteSpec.html;
+  }
+  return specs;
+}
+
+const SNAP_SPECS = buildBarCards("snapcards", [
+  { title: "Tasks placed", sub: "share of the 155k snapshot tasks that found a machine \u2014 higher is better",
+    value: p => S[p].placed * 100, fmt: fmtPct, max: 100, aria: "Placed percentage by policy" },
+  { title: "CPU utilization after packing", sub: "allocated / capacity once packing stops \u2014 higher is better",
+    value: p => S[p].util_cpu * 100, fmt: fmtPct, max: 100, aria: "Snapshot CPU utilization by policy" },
+  { title: "Memory utilization after packing", sub: "allocated / capacity once packing stops \u2014 higher is better",
+    value: p => S[p].util_mem * 100, fmt: fmtPct, max: 100, aria: "Snapshot memory utilization by policy" },
+  { title: "Inflation limit (scale)", sub: "largest demand multiplier that still fully packs \u2014 higher is better; 1.00\u00d7 = fits exactly as-is",
+    value: p => S[p].inflation, fmt: fmtX, max: 1.0, ref: 1.0, refLabel: "1.0\u00d7 = fits",
+    aria: "Inflation limit by policy" },
+], { title: "Compaction, stranding, holes: no contest here",
+     html: "At 113% of CPU capacity the packed cluster has essentially no free space, so three " +
+       "metrics degenerate: every policy <strong>compacts to exactly 1.000</strong>, strands ~100% " +
+       "of its scraps, and fits 0 standard slots. Exact values are in the table. These metrics " +
+       "differentiate policies only when there is slack &mdash; which is exactly what Experiment 4 provides." });
+
+const PRE_SPECS = buildBarCards("preemptcards", [
+  { title: "Evictions", sub: "batch tasks evicted to keep production at zero latency \u2014 lower is better",
+    value: p => PRE[p].evictions, fmt: fmtInt, aria: "Evictions by policy" },
+  { title: "Batch p50 latency", sub: "median batch first-placement delay \u2014 lower is better",
+    value: p => PRE[p].batch_p50, fmt: fmtDur, aria: "Batch median latency by policy" },
+  { title: "Replay CPU utilization", sub: "time-weighted allocated CPU, preemptive replay \u2014 higher is better",
+    value: p => PRE[p].util_cpu * 100, fmt: fmtPct, max: 100, aria: "Preemptive replay utilization by policy" },
+], { title: "Production latency: zero, for everyone",
+     html: "With eviction available, <strong>production p50 and p99 are exactly 0&thinsp;s under all 21 " +
+       "policies</strong> \u2014 preemption fully absorbs the overload on behalf of the top band, and " +
+       "~60k production placements needed only 1&ndash;2.4k evictions. The policy choice governs the " +
+       "<em>cost</em>: shape-matched packers (ae_tight: 1,041 evictions) leave production-sized holes; " +
+       "spreaders (worst_fit: 2,451) dice capacity so thin that eviction becomes routine. Batch p99 " +
+       "sits at 28&ndash;31&thinsp;h for everyone \u2014 the backlog is physics \u2014 but the batch median varies " +
+       "5\u00d7 across policies. Priority-first draining also lifted utilization for every policy vs " +
+       "the FIFO replay." });
+
+const PROD_SPECS = buildBarCards("prodcards", [
+  { title: "Cluster compaction", sub: "smallest fraction of machines that still fits the whole workload \u2014 lower is better; 1.000 = could not fully place even the base workload",
+    value: p => PC[p].compaction, fmt: fmtR, max: 1.0, aria: "Compaction ratio by policy" },
+  { title: "Inflation limit (clone)", sub: "how many times the task count still packs \u2014 higher is better",
+    value: p => PC[p].inflation, fmt: fmtX, ref: 1.0, refLabel: "1.0\u00d7", aria: "Clone inflation by policy" },
+  { title: "Inflation limit (scale, whale-free)", sub: "how much fatter every task can get \u2014 higher is better",
+    value: p => PS[p].inflation, fmt: fmtX, ref: 1.0, refLabel: "1.0\u00d7", aria: "Scale inflation by policy" },
+  { title: "Stranded free CPU", sub: "free CPU on machines that fit no 0.05/0.05 slot \u2014 lower is better",
+    value: p => PC[p].strand_cpu * 100, fmt: fmtPct, max: 100, aria: "Stranded CPU by policy" },
+  { title: "Hole filling", sub: "free space still usable as standard slots \u2014 higher is better",
+    value: p => PC[p].holes * 100, fmt: fmtPct, max: 100, aria: "Hole filling by policy" },
+], { title: "The whale story",
+     html: "Before filtering, <strong>two identical tasks requesting 95.5% of a machine\u2019s memory</strong> " +
+       "capped scale-mode inflation at exactly 1.0&thinsp;/&thinsp;0.9551 = 1.047\u00d7 for every tight policy \u2014 " +
+       "the metric was measuring two outliers\u2019 geometry, not packing quality. Dropping 6 whale tasks " +
+       "(of 273,833) restored its dynamic range. Clone mode never had the ceiling: growing the task " +
+       "<em>count</em> keeps task shapes intact, which is also why balance-family policies rank " +
+       "differently between the two modes \u2014 they exploit shape geometry that scaling distorts." });
+
+// ------------------------------------------------------------ insights
+const INSIGHTS = [
+  ["The regime picks the winner \u2014 there is no best policy",
+   "Under saturation (Exp 1) the top placers are spread-and-shape policies: evo_search 95.5%, epvm 95.2%, tetris 94.9%, alpha_evolve 94.5%, with best_fit last at 84.0%. With slack (Exp 4) the ranking inverts: dimension-aware tight packers (slot_loss, imbalance_wt, ae_tight) win compaction and inflation while those same spreaders can no longer even place 100%. Any fleet-wide heuristic is implicitly a bet on the cluster\u2019s operating point."],
+  ["AlphaEvolve\u2019s formula decomposes cleanly \u2014 and each half does a different job",
+   "Its shape term alone (ae_shape) drives utilization: 99.3% snapshot CPU, matching balance. Its roominess term drives placement under overload. Inverting roominess (ae_tight) turns it into a top consolidator \u2014 fewest evictions, best-tier compaction \u2014 and squaring the shape term (ae_pow) makes it drain queues almost as fast as epvm. The deployed form sits deliberately between these poles."],
+  ["Evolution beats its teacher on its own exam \u2014 and only there",
+   "evo_search, selected purely on snapshot placement, beats alpha_evolve by +1.6pp on the training snapshot, +1.9pp on a held-out one, and leads all 21 policies on placed% and memory utilization under saturation. But its p90/p99 queueing in the FIFO replay is worse than alpha_evolve\u2019s \u2014 snapshot fitness does not proxy tail latency. The search works; choosing the fitness function is the actual design decision."],
+  ["Preemption converts latency into evictions \u2014 and packing quality sets the exchange rate",
+   "Adding Borg-style eviction takes production latency from hours (FIFO) to exactly zero under every policy. What varies 2.4\u00d7 is the eviction bill: policies that keep free space coherent (ae_tight, ae_pow) rarely need violence; policies that shred capacity across all machines (worst_fit, random) evict twice as often. Draining by priority also raised utilization for all 21 policies over FIFO order."],
+  ["The production band is a consolidation problem, not a scheduling problem",
+   "Across 1, 7, and 29 days, priority \u2265 9 work peaks at 65% CPU (on day 3) and replays with zero queueing under every policy \u2014 latency cannot distinguish them. What can: slot_loss serves the whole band on 66.8% of machines, min_strand keeps stranding at 0.2%/0.02%, and clone-mode inflation shows the band could grow ~50% under imbalance_wt or slot_loss. The interesting objective down here is freeing machines, and specialized policies each win exactly the metric they encode."],
+  ["Metrics fail silently at their ceilings \u2014 audit before comparing",
+   "Three traps surfaced: overloaded snapshots pin compaction at 1.000 and stranding at ~100% for everyone (no signal); two 0.955-memory whales capped scale inflation at 1.047\u00d7 for every tight policy (signal about outliers, not policies); and compaction\u2019s all-tasks rule conflates \u2018cannot compact\u2019 with \u2018cannot fully place\u2019. Each was diagnosable \u2014 but only because placed% and the whale check disambiguated."],
+  ["If forced to pick one policy for mixed duty: imbalance_wt or ae_tight",
+   "Both are top-3 in preemptive-replay utilization (97.3% / 97.0%), cheap on evictions, top-2 in clone inflation and compaction, and never pathological in any regime tested. alpha_evolve remains an excellent saturated-regime heuristic \u2014 exactly the regime it was tuned for \u2014 but in these replays the balance-centric designs match or beat it everywhere except raw placement under overload."],
+];
+{
+  const box = document.getElementById("insights");
+  for (const [h, p] of INSIGHTS) {
+    const d = el("div", { class: "insight" }, box);
+    const inner = el("div", {}, d);
+    el("h4", { text: h }, inner);
+    el("p", { text: p }, inner);
+  }
+}
+
+// ------------------------------------------------------------ time series
+let metric = "cpu";
+const METRICS = {
+  cpu:  { label: "CPU %",    sub: "Allocated CPU as % of capacity; day-1 arrivals plus the first day of drain-out.", y: p => TS[p].cpu, max: 100, fmt: fmtPct },
+  mem:  { label: "Memory %", sub: "Allocated memory as % of capacity; day-1 arrivals plus the first day of drain-out.", y: p => TS[p].mem, max: 100, fmt: fmtPct },
+  pend: { label: "Pending",  sub: "Tasks waiting in the scheduler queue.", y: p => TS[p].pend, max: null, fmt: v => fmtK(v) + " tasks" },
+};
+{
+  const tabs = document.getElementById("tstabs");
+  for (const m in METRICS) {
+    const b = el("button", { role: "tab", "aria-selected": String(m === metric),
+      text: METRICS[m].label }, tabs);
+    b.addEventListener("click", () => {
+      metric = m;
+      tabs.querySelectorAll("button").forEach(x =>
+        x.setAttribute("aria-selected", String(x === b)));
+      document.getElementById("tssub").textContent = METRICS[m].sub;
+      renderTS();
+    });
+  }
+}
+
+function renderTS() {
+  const box = document.getElementById("tschart");
+  const tip = document.getElementById("tstip");
+  box.textContent = "";
+  const m = METRICS[metric];
+  const pols = POLICIES.filter(p => visible.has(p));
+  const t = TS[POLICIES[0]].t;
+  const W = box.clientWidth || 900, H = 300;
+  const ml = 46, mr = 14, mt = 10, mb = 24;
+  const ymax = m.max != null ? m.max
+      : Math.max(...pols.map(p => Math.max(...m.y(p)))) * 1.06 || 1;
+  const xmax = t[t.length - 1];
+  const sx = v => ml + (W - ml - mr) * (v / xmax);
+  const sy = v => mt + (H - mt - mb) * (1 - v / ymax);
+  const svg = svgel("svg", { width: W, height: H, role: "img",
+    "aria-label": "Time series of " + m.label + " per policy" });
+
+  const yticks = m.max === 100 ? [0, 25, 50, 75, 100]
+      : Array.from({ length: 5 }, (_, i) => Math.round(ymax / 4 * i));
+  for (const v of yticks) {
+    svgel("line", { x1: ml, y1: sy(v), x2: W - mr, y2: sy(v),
+      stroke: v === 0 ? tok("--axis") : tok("--grid"), "stroke-width": 1 }, svg);
+    const tx = svgel("text", { x: ml - 7, y: sy(v) + 4, "text-anchor": "end",
+      class: "tickv" }, svg);
+    tx.textContent = m.max === 100 ? v + "%" : fmtK(v);
+  }
+  const stepH = [1, 2, 6, 12, 24, 48, 96, 168].find(s => xmax / s <= 14) || 336;
+  for (let h = 0; h <= xmax; h += stepH) {
+    const tx = svgel("text", { x: sx(h), y: H - 7, "text-anchor": "middle",
+      class: "tickv" }, svg);
+    tx.textContent = stepH >= 24 ? (h / 24) + "d" : h + "h";
+  }
+
+  for (const p of pols) {
+    const ys = m.y(p);
+    let d = "";
+    for (let i = 0; i < t.length; ++i)
+      d += (i ? "L" : "M") + sx(t[i]).toFixed(1) + " " + sy(ys[i]).toFixed(1) + " ";
+    svgel("path", { d, fill: "none", stroke: color(p), "stroke-width": 2,
+      "stroke-linejoin": "round", "stroke-linecap": "round",
+      "stroke-dasharray": PATTERN[p] }, svg);
+  }
+
+  const cross = svgel("line", { y1: mt, y2: H - mb, stroke: tok("--axis"),
+    "stroke-width": 1, visibility: "hidden" }, svg);
+  const dots = pols.map(p => svgel("circle", { r: 4.5, fill: color(p),
+    stroke: tok("--surface"), "stroke-width": 2, visibility: "hidden" }, svg));
+  const hit = svgel("rect", { x: ml, y: mt, width: W - ml - mr, height: H - mt - mb,
+    fill: "transparent" }, svg);
+
+  function showAt(px, clientX, clientY) {
+    const frac = Math.min(1, Math.max(0, (px - ml) / (W - ml - mr)));
+    const i = Math.round(frac * (t.length - 1));
+    const x = sx(t[i]);
+    cross.setAttribute("x1", x); cross.setAttribute("x2", x);
+    cross.setAttribute("visibility", "visible");
+    const rows = pols.map((p, j) => ({ p, v: m.y(p)[i], dot: dots[j] }))
+        .sort((a, b) => b.v - a.v);
+    rows.forEach(r => {
+      r.dot.setAttribute("cx", x); r.dot.setAttribute("cy", sy(r.v));
+      r.dot.setAttribute("visibility", "visible");
+    });
+    tip.textContent = "";
+    el("div", { class: "tt", text: "t = " + t[i].toFixed(1) + " h" }, tip);
+    for (const r of rows) {
+      const row = el("div", { class: "tr" }, tip);
+      const k = el("span", { class: "k" }, row);
+      k.appendChild(lineKey(r.p, 16));
+      el("span", { class: "n", text: r.p }, row);
+      el("span", { class: "v", text: m.fmt(r.v) }, row);
+    }
+    tip.style.display = "block";
+    const card = tip.parentElement.getBoundingClientRect();
+    const w = tip.offsetWidth;
+    let lx = clientX - card.left + 14;
+    if (lx + w > card.width - 8) lx = clientX - card.left - w - 14;
+    tip.style.left = lx + "px";
+    tip.style.top = Math.max(8, clientY - card.top - 30) + "px";
+  }
+  hit.addEventListener("pointermove", ev => {
+    const r = svg.getBoundingClientRect();
+    showAt(ev.clientX - r.left, ev.clientX, ev.clientY);
+  });
+  hit.addEventListener("pointerleave", () => {
+    cross.setAttribute("visibility", "hidden");
+    dots.forEach(d => d.setAttribute("visibility", "hidden"));
+    tip.style.display = "none";
+  });
+  box.appendChild(svg);
+}
+
+// ------------------------------------------------------------ latency strips
+function renderLat() {
+  const box = document.getElementById("latchart");
+  const tip = document.getElementById("lattip");
+  box.textContent = "";
+  const pols = POLICIES.filter(p => visible.has(p));
+  const W = box.clientWidth || 900;
+  const labW = 104, mr = 60, rowH = 27, mt = 6;
+  const H = mt + pols.length * rowH + 24;
+  const max = Math.max(...POLICIES.map(p => E[p].lat_p99)) * 1.04;
+  const sx = v => labW + (W - labW - mr) * (v / max);
+  const svg = svgel("svg", { width: W, height: H, role: "img",
+    "aria-label": "Scheduling latency percentiles per policy" });
+
+  const maxH = max / 3600;
+  const lstep = [0.25, 0.5, 1, 2, 6, 12, 24, 48, 96].find(s => maxH / s <= 10) || 168;
+  for (let h = 0; h <= maxH; h += lstep) {
+    svgel("line", { x1: sx(h * 3600), y1: mt, x2: sx(h * 3600),
+      y2: mt + pols.length * rowH,
+      stroke: h === 0 ? tok("--axis") : tok("--grid"), "stroke-width": 1 }, svg);
+    const tx = svgel("text", { x: sx(h * 3600), y: H - 6, "text-anchor": "middle",
+      class: "tickv" }, svg);
+    tx.textContent = lstep >= 24 ? (h / 24) + "d" : lstep < 1 ? (h * 60) + "m" : h + "h";
+  }
+
+  pols.forEach((p, i) => {
+    const y = mt + i * rowH + rowH / 2;
+    const e = E[p];
+    const pl = svgel("text", { x: labW - 10, y: y + 4, "text-anchor": "end",
+      class: "plab" }, svg);
+    pl.textContent = p;
+    svgel("line", { x1: sx(e.lat_p50), y1: y, x2: sx(e.lat_p99), y2: y,
+      stroke: color(p), "stroke-width": 2, "stroke-linecap": "round",
+      "stroke-dasharray": PATTERN[p] }, svg);
+    for (const q of ["lat_p50", "lat_p90", "lat_p99"])
+      svgel("circle", { cx: sx(e[q]), cy: y, r: 4.5, fill: color(p),
+        stroke: tok("--surface"), "stroke-width": 2 }, svg);
+    const vl = svgel("text", { x: sx(e.lat_p99) + 9, y: y + 4, class: "vlab" }, svg);
+    vl.textContent = fmtDur(e.lat_p99);
+
+    const hitrow = svgel("rect", { x: 0, y: y - rowH / 2, width: W, height: rowH,
+      fill: "transparent" }, svg);
+    hitrow.addEventListener("pointermove", ev => {
+      tip.textContent = "";
+      el("div", { class: "tt", text: p }, tip);
+      [["p50", e.lat_p50], ["p90", e.lat_p90], ["p99", e.lat_p99]].forEach(([n, v]) => {
+        const row = el("div", { class: "tr" }, tip);
+        const k = el("span", { class: "k" }, row);
+        k.appendChild(lineKey(p, 16));
+        el("span", { class: "n", text: n }, row);
+        el("span", { class: "v", text: fmtDur(v) }, row);
+      });
+      tip.style.display = "block";
+      const card = tip.parentElement.getBoundingClientRect();
+      const w = tip.offsetWidth;
+      let lx = ev.clientX - card.left + 14;
+      if (lx + w > card.width - 8) lx = ev.clientX - card.left - w - 14;
+      tip.style.left = lx + "px";
+      tip.style.top = (ev.clientY - card.top - 20) + "px";
+    });
+    hitrow.addEventListener("pointerleave", () => { tip.style.display = "none"; });
+  });
+  box.appendChild(svg);
+}
+
+// ------------------------------------------------------------ tables
+function buildTable(id, cols, rowFn) {
+  const tbl = document.getElementById(id);
+  tbl.textContent = "";
+  const hr = el("tr", {}, el("thead", {}, tbl));
+  cols.forEach(c => el("th", { text: c }, hr));
+  const tb = el("tbody", {}, tbl);
+  for (const p of POLICIES) {
+    if (!visible.has(p)) continue;
+    const tr = el("tr", {}, tb);
+    const td = el("td", { class: "pol" }, tr);
+    const sw = el("span", { class: "sw" }, td);
+    sw.style.background = color(p);
+    td.appendChild(document.createTextNode(p));
+    rowFn(p).forEach(c => el("td", { text: c }, tr));
+  }
+}
+
+function renderTables() {
+  buildTable("tbl-snap",
+    ["policy", "placed %", "util CPU %", "util mem %", "holes %",
+     "strand CPU %", "strand mem %", "compact", "inflate \u00d7"],
+    p => { const s = S[p]; return [
+      (s.placed * 100).toFixed(1), (s.util_cpu * 100).toFixed(1),
+      (s.util_mem * 100).toFixed(1), (s.holes * 100).toFixed(2),
+      (s.strand_cpu * 100).toFixed(1), (s.strand_mem * 100).toFixed(1),
+      s.compaction.toFixed(3), s.inflation.toFixed(3)]; });
+  buildTable("tbl-replay",
+    ["policy", "FIFO util CPU %", "FIFO p50", "FIFO p90", "FIFO p99", "peak pending",
+     "preempt util CPU %", "prod p99", "batch p50", "batch p99", "evictions"],
+    p => { const e = E[p], r = PRE[p]; return [
+      (e.util_cpu * 100).toFixed(1), fmtDur(e.lat_p50), fmtDur(e.lat_p90),
+      fmtDur(e.lat_p99), e.peak_pending.toLocaleString(),
+      (r.util_cpu * 100).toFixed(1), fmtDur(r.prod_p99), fmtDur(r.batch_p50),
+      fmtDur(r.batch_p99), r.evictions.toLocaleString()]; });
+  buildTable("tbl-prod",
+    ["policy", "placed %", "util CPU %", "holes %", "strand CPU %",
+     "strand mem %", "compact", "inflate clone \u00d7", "inflate scale \u00d7"],
+    p => { const s = PC[p]; return [
+      (s.placed * 100).toFixed(2), (s.util_cpu * 100).toFixed(1),
+      (s.holes * 100).toFixed(1), (s.strand_cpu * 100).toFixed(1),
+      (s.strand_mem * 100).toFixed(1), s.compaction.toFixed(3),
+      s.inflation.toFixed(3), PS[p].inflation.toFixed(3)]; });
+}
+
+// ------------------------------------------------------------ orchestration
+function renderAll() {
+  SNAP_SPECS.forEach(spec => barChart(spec._holder, spec));
+  PRE_SPECS.forEach(spec => barChart(spec._holder, spec));
+  PROD_SPECS.forEach(spec => barChart(spec._holder, spec));
+  renderTS();
+  renderLat();
+  renderTables();
+}
+renderAll();
+
+let raf = 0;
+new ResizeObserver(() => {
+  cancelAnimationFrame(raf);
+  raf = requestAnimationFrame(renderAll);
+}).observe(document.querySelector(".page"));
+window.matchMedia("(prefers-color-scheme: dark)")
+    .addEventListener("change", renderAll);
+new MutationObserver(renderAll).observe(document.documentElement,
+    { attributes: true, attributeFilter: ["data-theme"] });
+</script>
